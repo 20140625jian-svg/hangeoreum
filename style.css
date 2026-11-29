@@ -377,3 +377,17 @@ html.big-text .stepbar { font-size: 22px; }
 .plan-txt { display: flex; flex-direction: column; gap: 4px; font-size: 20px; }
 .plan-txt small { font-size: 16px; color: var(--muted); line-height: 1.4; }
 #planList { display: flex; flex-direction: column; gap: 8px; }
+
+/* 지하철 타기 */
+.sub-card { border-width: 3px; }
+.sub-line { display: inline-block; color: #fff; font-weight: 900; font-size: 20px; padding: 4px 12px; border-radius: 999px; margin: 6px 0 0; }
+.arr-no.sub { background: #6b3fa0; font-size: 20px; }
+#metroList { display: flex; flex-direction: column; gap: 8px; }
+
+/* 앱 설치 · 오프라인 */
+.install-nudge { display: grid; grid-template-columns: 1fr 52px; gap: 8px; }
+.nudge-x { border: 2px solid var(--line); background: var(--card); border-radius: 14px; font-size: 20px; color: var(--muted); }
+.install-steps { font-size: 21px; line-height: 1.7; padding-left: 26px; margin: 0; }
+body.offline .stepbar::after { content: "📴 인터넷 끊김"; font-size: 14px; background: #b35c00; color: #fff; border-radius: 999px; padding: 2px 8px; }
+/* 앱(전체 화면)으로 열렸을 때 위쪽 여백 */
+@media (display-mode: standalone) { .topbar { padding-top: calc(env(safe-area-inset-top) + 14px); } }

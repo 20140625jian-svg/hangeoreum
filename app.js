@@ -14,7 +14,7 @@
   const store = {
     get(k, d) { try { const v = localStorage.getItem("hg:" + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
     set(k, v) { try { localStorage.setItem("hg:" + k, JSON.stringify(v)); } catch {} },
-    clear() { try { Object.keys(localStorage).filter(k => k.startsWith("hg:") && !["hg:permDone", "hg:guardians", "hg:gopts", "hg:busKey"].includes(k)).forEach(k => localStorage.removeItem(k)); } catch {} }
+    clear() { try { Object.keys(localStorage).filter(k => k.startsWith("hg:") && !["hg:permDone", "hg:guardians", "hg:gopts", "hg:busKey", "hg:installHide"].includes(k)).forEach(k => localStorage.removeItem(k)); } catch {} }
   };
 
   const state = {
@@ -35,6 +35,20 @@
   function RT() {
     if (isPreset()) return R;
     const d = state.dest;
+    if (d.plan && d.plan.legs) {
+      const out = [];
+      d.plan.legs.forEach((g, i) => {
+        if (g.t === "walk") out.push({ id: "L" + i, type: "walk", place: g.name, bus: g.bus, screen: g.screen,
+          voice: `${g.screen} 화살표 쪽으로 천천히 걸어가세요.`, sign: g.sign, lat: g.lat, lng: g.lng, arriveRadius: g.station ? 45 : 30, verified: true });
+        else if (g.t === "bus") { const B = g.B; out.push({ id: "L" + i, type: "bus", place: `${B.routeName}번 → ${B.alight.name}`,
+          bus: { stationId: B.board.id, routeId: B.routeId, routeName: B.routeName, alightStationId: B.alight.id },
+          screen: `${B.routeName}번 버스를 타세요. ‘${B.alight.name}’에서 내려요. (${B.stops}정거장)`,
+          voice: `${B.routeName}번 버스를 타세요. ${B.stops}정거장 가서 ${B.alight.name}에서 내려요. 내릴 때가 되면 알려 드릴게요.`,
+          sign: `버스 앞 유리에 ‘${B.routeName}’이 보이면 손을 들어 타세요.`, lat: B.alight.lat, lng: B.alight.lng, arriveRadius: 60, nearRadius: 450, verified: true }); }
+        else if (g.t === "subway") out.push({ ...g, id: "L" + i, type: "subway", place: `${g.line} ${g.from}→${g.to}`, verified: true });
+      });
+      return { indoor: [], outdoor: out };
+    }
     if (d.plan) {
       const P = d.plan, bus = { stationId: P.board.id, routeId: P.routeId, routeName: P.routeName, alightStationId: P.alight.id };
       return { indoor: [], outdoor: [
@@ -631,6 +645,8 @@
   function setGpsStatus(t, bad) { const el = $("#gpsStatus"); if (el) { el.textContent = t; el.classList.toggle("bad", !!bad); } }
 
   function renderOutdoor() {
+    const i0 = state.outIdx, step0 = RT().outdoor[i0];
+    if (step0 && step0.type === "subway") return renderSubwayStep(step0);
     const i = state.outIdx, step = RT().outdoor[i];
     if (!step) return go(RT().indoor.length ? "indoor" : "done");
     nav.arrived = false; nav.nearSaid = false; nav.lastDirWord = ""; nav.lastDirSpokeAt = 0; nav.arrowDeg = null; nav.ringDeg = null;
@@ -767,6 +783,7 @@
     }
   }
   function nextOutdoor() {
+    store.set("subCur", 0);
     const was = RT().outdoor[state.outIdx];
     if (was && was.type === "bus") setTimeout(() => notifyGuardians("bus", `${was.bus.routeName}번 버스에서 ${(was.place.split("→")[1] || "").trim()} 정류장에 잘 내렸어요.`), 4000);
     state.outIdx++; save(); vibrate(60);
@@ -2295,7 +2312,8 @@
         <button class="tile" data-go="stops">🚏<span>버스·지하철</span></button>
         <button class="tile" data-go="inside">🏥<span>병원 안 안내</span></button>
       </div>
-      <button class="btn btn-light more-btn" id="moreTools">☰ 다른 도움 더 보기 <small>택시 · 여기가 어디 · 외국어·필담</small></button>`;
+      <button class="btn btn-light more-btn" id="moreTools">☰ 다른 도움 더 보기 <small>택시 · 여기가 어디 · 외국어·필담</small></button>
+      ${!isStandalone() && !store.get("installHide", false) ? `<div class="install-nudge"><button class="btn btn-primary" id="installBtn">📲 앱으로 설치하기 (홈 화면 아이콘)</button><button class="nudge-x" id="installHide" aria-label="다시 보지 않기">✕</button></div>` : ""}`;
     main.querySelectorAll("[data-go]").forEach(b => b.onclick = () => {
       const k = b.dataset.go;
       if (k === "near") openNear("hosp"); else if (k === "doctor") openDoctor(); else if (k === "guardian") openGuardian();
@@ -2304,6 +2322,8 @@
     const pb = $("#planBanner"); if (pb) pb.onclick = () => openScreen("plan");
     const rs = $("#resume"); if (rs) rs.onclick = () => go(trip);
     $("#moreTools").onclick = openMenu;
+    const ib = $("#installBtn"); if (ib) ib.onclick = installApp;
+    const ih = $("#installHide"); if (ih) ih.onclick = () => { store.set("installHide", true); renderHome(); };
     $("#homeSearch").onsubmit = (e) => { e.preventDefault(); const q = $("#homeQ").value.trim(); if (q) openNear("hosp", deptQuery(q) || q); else openNear("hosp"); };
     const talkNow = btn("🎙 눌러서 말하기", "btn-xl btn-talk", () => listen(homeVoice, talkNow, { prompt: "무엇을 도와드릴까요?\n예) “분당서울대병원 가요” · “근처 약국” · “택시 불러 줘”" }));
     dock.replaceChildren(talkNow, btn("🚶 병원 가는 길 시작", "btn-light", () => startTalk()));
@@ -2330,6 +2350,7 @@
       ["📷", "여기가 어디?", () => openScreen("where")],
       ["🌐", "외국어·필담", () => openScreen("lang")],
       ["🔠", state.big ? "글씨 보통으로" : "글씨 더 크게", () => setBig(!state.big)],
+      ...(isStandalone() ? [] : [["📲", "앱으로 설치", () => installApp()]]),
       ["🎙", "마이크 시험·고치기", () => openScreen("mictest")],
       ["⚙︎", "설정 (목소리·권한)", () => openSettings()],
       ["✖", "닫기", () => {}]
@@ -2955,7 +2976,7 @@
     state.dest = { name: dest.name, lat: dest.lat, lng: dest.lng }; state.outIdx = 0; save();
     if (!nav.pos && !state.demo) await Promise.race([requestLocation(), new Promise(r => setTimeout(r, 6000))]);
     if (nav.pos && distanceM(nav.pos, dest) <= WALK_MAX) return go("outdoor");
-    HOW.plans = null; HOW.err = ""; openScreen("howto");
+    HOW.plans = null; HOW.err = ""; HOW.metro = null; HOW.merr = false; openScreen("howto");
   }
   const HOW = { plans: null, err: "", busy: false };
   const routeCache = new Map();
@@ -3022,18 +3043,19 @@
         <p class="big" style="font-size:26px">📍 ${esc(d.name)}</p>
         ${dist ? `<p style="margin:6px 0 0;font-size:19px">지금 여기서 <b>${distText(dist)}</b>${dist > 2000 ? " · 걸어가기엔 너무 멀어요" : ` · 걸어서 약 ${walkMin}분`}</p>` : `<p class="muted">지금 위치를 몰라요. 위치를 켜 주세요.</p>`}
       </section>
+      <section class="card" id="metroPlans"><p class="sum-title" style="font-size:21px">🚇 지하철로 가기 <small class="muted">(갈아타기까지 앱이 안내)</small></p><div id="metroList"><p class="muted">지하철 길을 찾는 중…</p></div></section>
       <section class="card" id="busPlans"><p class="sum-title" style="font-size:21px">🚌 한 번에 가는 버스 <small class="muted">(앱이 끝까지 안내)</small></p><div id="planList"></div></section>
       <section class="card">
-        <p class="sum-title" style="font-size:21px">🚇 지하철·갈아타기 길찾기</p>
-        <p class="muted" style="margin:0 0 8px;font-size:16px">갈아타야 하거나 지하철을 타야 하면, 지도 앱이 버스·지하철 경로를 알려 줘요.</p>
+        <p class="sum-title" style="font-size:21px">🗺 다른 지도 앱으로도 보기</p>
+        <p class="muted" style="margin:0 0 8px;font-size:16px">버스를 두 번 갈아타는 길 등은 지도 앱에서도 확인할 수 있어요.</p>
         <div class="row2"><button class="btn btn-light" id="kakaoBtn">🟡 카카오맵</button><button class="btn btn-light" id="naverBtn">🟢 네이버 지도</button></div>
       </section>
       <div class="row2">
         ${dist != null && dist <= 2000 ? `<button class="btn btn-light" id="walkBtn">🚶 걸어서 (약 ${walkMin}분)</button>` : ""}
         <button class="btn btn-light" id="taxiBtn">🚕 택시 타기</button>
       </div>`;
-    // 멀면(약 8km 넘게) 지하철·갈아타기 길찾기를 먼저 보여 줌
-    if (dist && dist > 8000) { const bp = $("#busPlans"), tr = $("#kakaoBtn").closest(".card"); bp.before(tr); }
+    // 가까우면(약 3km 안) 버스를 먼저, 멀면 지하철을 먼저
+    if (dist && dist < 3000) { $("#metroPlans").before($("#busPlans")); }
     if (p) {
       const L2 = mapLinks(p, d);
       $("#kakaoBtn").onclick = () => openMapApp(L2.kakaoApp, L2.kakaoWeb);
@@ -3041,10 +3063,41 @@
     } else { $("#kakaoBtn").disabled = $("#naverBtn").disabled = true; }
     const wb = $("#walkBtn"); if (wb) wb.onclick = () => go("outdoor");
     $("#taxiBtn").onclick = () => openScreen("taxi");
-    dock.replaceChildren(row(btn("🔄 버스 다시 찾기", "btn-light", () => { HOW.plans = null; renderHowto(); }), backBtnTo("howto")));
-    paintPlans();
+    dock.replaceChildren(row(btn("🔄 다시 찾기", "btn-light", () => { HOW.plans = null; HOW.metro = null; renderHowto(); }), backBtnTo("howto")));
+    paintPlans(); paintMetro();
     if (!HOW.plans && !HOW.busy && p) runPlanSearch();
+    if (!HOW.metro && !HOW.mbusy && p) runMetroSearch();
     if (!p && !renderHowto.asked) { renderHowto.asked = true; requestLocation().then(() => { renderHowto.asked = false; if (nav.pos && state.screen === "howto") renderHowto(); }); }
+  }
+  async function runMetroSearch() {
+    HOW.mbusy = true; paintMetro();
+    try { HOW.metro = await findMetroPlans(nav.pos, state.dest, (t) => { const el = $("#metroList"); if (el) el.innerHTML = `<p class="muted">${t}</p>`; }); }
+    catch { HOW.metro = []; HOW.merr = true; }
+    HOW.mbusy = false; paintMetro();
+    const M0 = HOW.metro[0];
+    if (M0 && (!HOW.plans || !HOW.plans.length || M0.mins < HOW.plans[0].mins)) {
+      const l = M0.path.legs;
+      speak(`지하철로 갈 수 있어요. ${M0.o.name}에서 ${l[0].line}을 타고${l.length > 1 ? `, ${l[1].from}에서 ${l[1].line}으로 갈아타서` : ""} ${l[l.length - 1].to}역에서 내려요. 약 ${M0.mins}분 걸려요. 누르면 처음부터 끝까지 안내해 드려요.`);
+    }
+  }
+  function paintMetro() {
+    const box = $("#metroList"); if (!box) return;
+    if (!nav.pos) { box.innerHTML = `<p class="muted">위치를 켜야 가까운 역을 찾을 수 있어요.</p>`; return; }
+    if (HOW.mbusy || !HOW.metro) { box.innerHTML = `<p class="muted">지하철 길을 찾는 중…</p>`; return; }
+    if (!HOW.metro.length) {
+      const dist = distanceM(nav.pos, state.dest);
+      box.innerHTML = `<p class="muted" style="font-size:17px">${HOW.merr ? "지하철 자료를 불러오지 못했어요." : dist < 1500 ? "가까워서 지하철은 필요 없어요." : "가까운 역이 없거나, 지하철로 가기 어려운 곳이에요."}</p>`;
+      return;
+    }
+    box.innerHTML = "";
+    HOW.metro.forEach((P, i) => {
+      const lines = metroSummary(P);
+      box.append(btn(`<span class="arr-no sub">🚇</span><span class="plan-txt"><b>약 ${P.mins}분</b>${P.path.tr ? " · 1번 갈아타기" : " · 바로 가요"}${i === 0 ? ' <span class="badge" style="background:#dff3e8;color:#14623a">추천</span>' : ""}
+        ${lines.map(x => `<small>${esc(x)}</small>`).join("")}</span>`, "btn-light plan-item", () => {
+        state.dest = { name: state.dest.name, lat: state.dest.lat, lng: state.dest.lng, plan: { legs: metroLegs(P, state.dest) } };
+        state.outIdx = 0; store.set("subCur", 0); save(); go("outdoor");
+      }));
+    });
   }
   async function runPlanSearch() {
     HOW.busy = true; HOW.err = ""; paintPlans();
@@ -3052,8 +3105,10 @@
     catch (e) { HOW.plans = []; HOW.err = String(e.message || e); }
     HOW.busy = false; paintPlans();
     const P0 = HOW.plans[0];
+    if (P0 && HOW.metro && HOW.metro[0] && HOW.metro[0].mins < P0.mins) return;
+    if (!P0 && HOW.metro && HOW.metro.length) return;
     if (P0) speak(`${P0.routeName}번 버스를 타면 한 번에 갈 수 있어요. ${P0.board.name} 정류장에서 타서 ${P0.stops}정거장 가요. 전부 약 ${P0.mins}분 걸려요. 누르면 처음부터 끝까지 안내해 드려요.`);
-    else speak("한 번에 가는 버스를 찾지 못했어요. 카카오맵이나 네이버 지도 버튼을 누르면 갈아타는 길이나 지하철 길을 알려 줘요.");
+    else if (HOW.metro && !HOW.mbusy) speak("한 번에 가는 버스는 없어요. 지하철 길이나 지도 앱 버튼을 확인해 주세요.");
   }
   function paintPlans() {
     const box = $("#planList"); if (!box) return;
@@ -3074,6 +3129,193 @@
       });
       box.append(b);
     });
+  }
+
+  // ───────────────────────── 🚇 앱 안에서 지하철 길찾기 (subway.json) ─────────────────────────
+  // 수도권 전철 노선·역 순서(OpenStreetMap)로 '바로 가는 노선'과 '한 번 갈아타기'를 찾아요.
+  const METRO = { data: null, loading: null, stations: null };
+  const mkey = (n) => String(n || "").replace(/\s|역$/g, "");
+  function loadMetro() {
+    if (METRO.data) return Promise.resolve(METRO.data);
+    // 한 파일 HTML 에서는 지하철 자료가 window.SUBWAY_DATA 로 들어 있어요
+    const src = window.SUBWAY_DATA ? Promise.resolve(window.SUBWAY_DATA) : fetch("subway.json?v=1").then(r => r.json());
+    if (!METRO.loading) METRO.loading = src.then(j => {
+      METRO.data = j.lines;
+      const st = new Map();
+      j.lines.forEach((l, li) => l.s.forEach(([n, lat, lng], si) => {
+        const k = mkey(n);
+        if (!st.has(k)) st.set(k, { name: n.replace(/역$/, "") + "역", key: k, lat, lng, at: [] });
+        st.get(k).at.push([li, si]);
+      }));
+      METRO.stations = [...st.values()];
+      return METRO.data;
+    }).catch(e => { METRO.loading = null; throw e; });
+    return METRO.loading;
+  }
+  function nearStations(p, maxM, n) {
+    return METRO.stations.map(s => ({ s, d: distanceM(p, s) })).filter(x => x.d <= maxM).sort((a, b) => a.d - b.d).slice(0, n);
+  }
+  const walkMin = (m) => m * 1.3 / WALK / 60;
+  // 지하철 구간 하나
+  function subLeg(li, a, b) {
+    const L = METRO.data[li], stops = L.s.slice(a, b + 1).map(x => x[0].replace(/역$/, ""));
+    const to = L.s[b];
+    // 2호선처럼 도는 노선(출발=도착)은 '다음 역 방면'으로 안내
+    const dir = (L.f && L.f === L.t) ? (stops[1] || stops[0]) : (L.t || L.s[L.s.length - 1][0]);
+    return { t: "subway", line: L.n, color: L.c, dir: dir.replace(/역$/, ""), from: stops[0], to: stops[stops.length - 1], stops, n: b - a, lat: to[1], lng: to[2] };
+  }
+  // 출발역 o → 도착역 d (바로 가거나 한 번 갈아타기)
+  function metroPaths(o, d) {
+    const res = [];
+    for (const [la, ia] of o.at) {
+      const A = METRO.data[la];
+      for (const [lb, jb] of d.at) {
+        if (la === lb && ia < jb) { res.push({ legs: [subLeg(la, ia, jb)], ride: jb - ia, tr: 0 }); continue; }
+        if (la === lb) continue;
+        const B = METRO.data[lb];
+        if (A.n === B.n) continue;                        // 같은 노선의 반대 방향은 갈아타기로 치지 않음
+        for (let k = ia + 1; k < A.s.length; k++) {
+          const x = mkey(A.s[k][0]);
+          const m = B.s.findIndex((s, mi) => mi < jb && mkey(s[0]) === x);
+          if (m >= 0) { res.push({ legs: [subLeg(la, ia, k), subLeg(lb, m, jb)], ride: (k - ia) + (jb - m), tr: 1, via: A.s[k][0] }); break; }
+        }
+      }
+    }
+    return res;
+  }
+  async function findMetroPlans(p, dest, onProg) {
+    await loadMetro();
+    const total = distanceM(p, dest);
+    if (total < 1500) return [];
+    const D = nearStations(dest, 1300, 3);
+    if (!D.length) return [];
+    let O = nearStations(p, 1300, 3).map(x => ({ ...x, access: { t: "walk", m: x.d } }));
+    // 걸어갈 만한 역이 없으면 버스로 갈 수 있는 역 찾기
+    if (!O.length && busRealtime()) {
+      onProg && onProg("가까운 역까지 가는 버스를 찾는 중…");
+      for (const x of nearStations(p, 8000, 2)) {
+        try {
+          const bp = (await findDirectBuses(p, x.s))[0];
+          if (bp) O.push({ s: x.s, d: x.d, access: { t: "bus", plan: bp, m: bp.walk1 } });
+        } catch {}
+      }
+    }
+    const plans = [];
+    for (const o of O) for (const d of D) {
+      if (o.s.key === d.s.key) continue;
+      metroPaths(o.s, d.s).forEach(path => {
+        const accessMin = o.access.t === "walk" ? walkMin(o.d) : o.access.plan.mins;
+        const mins = Math.round(accessMin + 4 + path.ride * 2.3 + path.tr * 7 + walkMin(d.d) + 3);
+        plans.push({ o: o.s, d: d.s, access: o.access, path, walkEnd: d.d, mins });
+      });
+    }
+    const seen = new Set();
+    return plans.sort((a, b) => a.mins - b.mins || a.path.tr - b.path.tr)
+      .filter(P => { const k = P.path.legs.map(l => l.line + l.from + l.to).join("|"); return !seen.has(k) && seen.add(k); }).slice(0, 3);
+  }
+  // 지하철 계획 → 단계별 안내(legs)
+  function metroLegs(P, dest) {
+    const legs = [];
+    if (P.access.t === "bus") {
+      const B = P.access.plan;
+      legs.push({ t: "walk", name: `${B.board.name} 정류장`, lat: B.board.lat, lng: B.board.lng, bus: { stationId: B.board.id, routeId: B.routeId, routeName: B.routeName, alightStationId: B.alight.id },
+        screen: `${B.board.name} 정류장까지 걸어가세요.`, sign: `정류장 이름판 ‘${B.board.name}’ · 여기서 ${B.routeName}번을 타요.` });
+      legs.push({ t: "bus", B });
+    }
+    legs.push({ t: "walk", name: P.o.name, lat: P.o.lat, lng: P.o.lng, station: true,
+      screen: `${P.o.name}까지 걸어가세요.`, sign: `역 입구의 ‘엘리베이터’ 표시가 있는 출구로 들어가세요. 보행기·휠체어는 꼭 엘리베이터를 타세요.` });
+    P.path.legs.forEach((l, i) => legs.push({ ...l, transfer: i > 0 }));
+    legs.push({ t: "walk", name: dest.name, lat: dest.lat, lng: dest.lng,
+      screen: `${dest.name}까지 걸어가세요.`, sign: "역에서 나갈 때는 엘리베이터가 있는 출구로 나가세요. 가까이 가면 건물 간판을 확인하세요." });
+    return legs;
+  }
+  function metroSummary(P) {
+    const parts = [];
+    if (P.access.t === "bus") parts.push(`🚌 ${P.access.plan.routeName}번`);
+    else parts.push(`🚶 ${distText(P.access.m)}`);
+    P.path.legs.forEach((l, i) => { if (i) parts.push("🔁 갈아타기"); parts.push(`🚇 ${l.line} ${l.from}→${l.to} (${l.n}역)`); });
+    parts.push(`🚶 ${distText(P.walkEnd)}`);
+    return parts;
+  }
+
+  // 지하철 타는 단계 화면 (땅속이라 GPS 대신 ‘한 역 지났어요’ 버튼)
+  function renderSubwayStep(step) {
+    const i = state.outIdx;
+    const cur = Math.min(store.get("subCur", 0), step.stops.length - 1);
+    setStep(`2. 가는 길 ${i + 1}/${RT().outdoor.length}`, "지하철");
+    const left = step.stops.length - 1 - cur;
+    main.innerHTML = `
+      <div class="progress">${RT().outdoor.map((_, k) => `<i class="${k <= i ? "on" : ""}"></i>`).join("")}</div>
+      <section class="card sub-card" style="border-color:${step.color || "#6b3fa0"}">
+        ${step.transfer ? '<p class="badge" style="background:#ffe9c7;color:#7a4a00">🔁 갈아타기</p>' : ""}
+        <p class="sub-line" style="background:${step.color || "#6b3fa0"}">🚇 ${esc(step.line)}</p>
+        <p class="big" style="font-size:26px;margin-top:8px"><b>${esc(step.dir)}</b> 방면 열차를 타세요</p>
+        <p style="margin:6px 0 0;font-size:20px">${esc(step.from)} → <b>${esc(step.to)}</b> (${step.n}정거장)</p>
+        <p class="ride-left" style="margin-top:10px">${left <= 0 ? "🛑 지금 내리세요!" : left === 1 ? "🔔 다음 역에서 내려요" : `내릴 역까지 <b>${left}정거장</b>`}</p>
+      </section>
+      <ol class="ride-list">${step.stops.map((s, k) => `<li class="${k < cur ? "done" : k === cur ? "cur" : ""} ${k === step.stops.length - 1 ? "goal" : ""}">${k === cur ? "🚇 " : k === step.stops.length - 1 ? "🏁 " : ""}${esc(s)}</li>`).join("")}</ol>
+      <p class="sign">🪧 ${step.transfer ? `‘${esc(step.line)}’ 갈아타는 곳 표지판을 따라가세요. ` : ""}승강장에서 <b>‘${esc(step.dir)} 방면’</b> 글자를 확인하세요. 보행기·휠체어는 엘리베이터를 타세요.</p>`;
+    const passBtn = btn("➕ 한 역 지났어요", "btn-light", () => {
+      store.set("subCur", cur + 1);
+      const l2 = step.stops.length - 2 - cur;
+      if (l2 === 1) { vibrate([200, 100, 200]); speak(`다음 역은 ${step.to}, 내리실 역이에요. 문 앞으로 천천히 가세요.`); }
+      else if (l2 <= 0) { vibrate([300, 100, 300]); speak(`${step.to}역이에요. 지금 내리세요.`); }
+      else speak(`지금 ${step.stops[cur + 1]}역이에요. ${l2}정거장 남았어요.`);
+      renderSubwayStep(step);
+    });
+    dock.replaceChildren(
+      btn(`🛑 ${esc(step.to)}역에서 내렸어요 · 다음`, "btn-xl btn-primary", () => { store.set("subCur", 0); nextOutdoor(); }),
+      row(passBtn, helpBtn()), row(replayBtn(), btn("⬅ 이전", "btn-light", () => { store.set("subCur", 0); if (state.outIdx > 0) { state.outIdx--; save(); renderOutdoor(); } }))
+    );
+    if (!renderSubwayStep.spoken || renderSubwayStep.spoken !== `${i}`) {
+      renderSubwayStep.spoken = `${i}`;
+      speak(`${step.transfer ? "갈아타요. " : ""}${step.line}, ${step.dir} 방면 열차를 타세요. ${step.n}정거장 가서 ${step.to}역에서 내려요. 한 역을 지날 때마다 아래 버튼을 눌러 주시면, 내릴 때를 알려 드릴게요.`);
+    }
+  }
+
+  // ───────────────────────── 📲 앱으로 설치 (PWA: 홈 화면 아이콘 · 전체 화면 · 오프라인) ─────────────────────────
+  let installEvt = null;
+  const isStandalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvt = e; const ib = $("#installBtn"); if (ib) ib.textContent = "📲 앱으로 설치하기"; });
+  window.addEventListener("appinstalled", () => { installEvt = null; store.set("installHide", true); speak("홈 화면에 병원 한걸음 앱을 추가했어요."); });
+  if ("serviceWorker" in navigator && isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
+  async function installApp() {
+    if (isStandalone()) return speak("이미 앱으로 열려 있어요.", { force: true });
+    if (installEvt) { installEvt.prompt(); const r = await installEvt.userChoice; installEvt = null; if (r.outcome !== "accepted") speak("다음에 다시 설치할 수 있어요."); return; }
+    const old = $("#installSheet"); if (old) old.remove();
+    const wrap = document.createElement("div"); wrap.id = "installSheet"; wrap.className = "overlay sheet"; wrap.setAttribute("role", "dialog"); wrap.setAttribute("aria-modal", "true");
+    wrap.innerHTML = `<div class="sheet-inner">
+      <p class="big" style="font-size:26px">📲 앱으로 설치하기</p>
+      ${inApp ? `<p class="sign" style="font-size:18px">카카오톡·네이버 앱 안에서는 설치가 안 돼요. 먼저 ${isIOS ? "Safari" : "Chrome"}로 열어 주세요.</p>` : ""}
+      ${isIOS ? `<ol class="install-steps">
+          <li>Safari 아래(또는 위)의 <b>공유 버튼</b> <span class="kbd">⬆︎</span> 을 누르세요.</li>
+          <li>아래로 내려서 <b>‘홈 화면에 추가’</b>를 누르세요.</li>
+          <li>오른쪽 위 <b>‘추가’</b>를 누르면 끝!</li></ol>`
+        : `<ol class="install-steps">
+          <li>Chrome 오른쪽 위 <b>⋮</b> 버튼을 누르세요.</li>
+          <li><b>‘앱 설치’</b> 또는 <b>‘홈 화면에 추가’</b>를 누르세요.</li>
+          <li><b>‘설치’</b>를 누르면 끝! (삼성 인터넷은 아래 메뉴 <b>☰ → 현재 페이지 추가 → 홈 화면</b>)</li></ol>`}
+      <p class="muted">이제 QR을 다시 찍지 않아도 홈 화면의 <b>병원한걸음</b> 아이콘으로 바로 열려요. 아이콘을 길게 누르면 ‘버스·지하철’, ‘119’ 바로가기도 있어요.</p>
+      <button class="btn btn-xl btn-primary" id="installOk">알겠어요</button></div>`;
+    document.body.append(wrap);
+    wrap.querySelector("#installOk").onclick = () => wrap.remove();
+    speak(isIOS ? "공유 버튼을 누르고, 홈 화면에 추가를 누르세요." : "오른쪽 위 점 세 개 버튼을 누르고, 앱 설치를 누르세요.", { force: true });
+  }
+  // 인터넷이 끊겨도 화면 안내는 계속
+  function paintOnline() { document.body.classList.toggle("offline", !navigator.onLine); }
+  window.addEventListener("online", () => { paintOnline(); speak("인터넷이 다시 연결됐어요."); });
+  window.addEventListener("offline", () => { paintOnline(); speak("인터넷이 끊겼어요. 화면 안내와 저장된 길은 그대로 쓸 수 있어요."); });
+  paintOnline();
+  // 홈 화면 아이콘 바로가기 (?go=…)
+  function openShortcut() {
+    const g = new URLSearchParams(location.search).get("go"); if (!g) return;
+    history.replaceState(null, "", location.pathname + location.hash);
+    setTimeout(() => {
+      if (g === "talk") startTalk();
+      else if (g === "stops") { STOPS.sel = null; STOPS.tab = "bus"; openScreen("stops"); }
+      else if (g === "near") openNear("hosp");
+      else if (g === "sos") openSOS();
+    }, 300);
   }
 
   // ───────────────────────── 렌더 ─────────────────────────
@@ -3157,4 +3399,5 @@
   }
 
   render();
+  openShortcut();
 })();
